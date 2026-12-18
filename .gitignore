@@ -1,0 +1,4 @@
+sessions/
+.npm-cache/
+node_modules/
+*.log
