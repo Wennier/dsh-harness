@@ -11,6 +11,7 @@
     "start": "node src/main.ts",
     "list": "node src/main.ts list",
     "test": "node --test",
+    "eval": "node scripts/eval.ts",
     "seed": "node scripts/seed.ts"
   },
   "devDependencies": {
