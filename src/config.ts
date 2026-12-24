@@ -5,17 +5,20 @@
  *   DEEPSEEK_BASE_URL  默认 https://api.deepseek.com
  *   MH_MODEL           默认 deepseek-chat
  *   MH_MAX_TOKENS      默认 8192
+ *   MH_SANDBOX_MODE    默认 workspace-write
  */
 
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { parseSandboxMode, type SandboxMode } from './sandbox.ts';
 
 export type Config = {
   apiKey: string;
   baseUrl: string;
   model: string;
   maxOutputTokens: number;
+  sandboxMode: SandboxMode;
 };
 
 function readFileConfig(): Record<string, string> {
@@ -42,5 +45,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     baseUrl: (env.DEEPSEEK_BASE_URL ?? file.baseUrl ?? 'https://api.deepseek.com').replace(/\/$/, ''),
     model: env.MH_MODEL ?? file.model ?? 'deepseek-chat',
     maxOutputTokens: Number(env.MH_MAX_TOKENS ?? file.maxOutputTokens ?? 8192),
+    sandboxMode: parseSandboxMode(env.MH_SANDBOX_MODE ?? file.sandboxMode),
   };
 }

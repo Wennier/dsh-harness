@@ -9,6 +9,7 @@ npm run eval                             # 离线：所有用例各跑一次，�
 npm run eval -- --list                   # 查看用例
 npm run eval -- --case follow-up-context # 只跑多轮用例
 npm run eval -- --case no-tool-addition  # 只跑一道零调用题
+npm run eval -- --case read-config-file  # 只跑配置读取题
 npm run eval -- --mode live --case summarize-orders --repeats 3
 ```
 
@@ -30,6 +31,14 @@ npm run eval -- --mode live --case summarize-orders --repeats 3
 3. `follow-up-context`：第一轮汇总所有币种，第二轮只说「改成只统计 CNY，其他要求不变」。两轮使用同一个会话，并且每轮结束都验收 `summary.json`，避免只查最后结果而漏掉第一轮失败。
 
 判分不检查工具顺序。`turn/end: completed` 只说明循环正常结束，不证明文件正确；当前工具也可能以正常返回值报告沙箱拒绝，不能只看 `tool/result.ok`。产物以独立读取的文件状态为准，日志用于说明它是怎么走到那个结果的。
+
+## 需要工具的用例（should-use）
+
+- `read-source-file`：在只读模式下读取 `queue-policy.ts`，根据分支逻辑回答阈值和两个调用结果。
+- `read-config-file`：在只读模式下读取 `delivery.toml`，合并默认设置和生产环境覆盖项，回答最终生效的配置。
+- `summarize-stock-across-files`：读取 CSV 和 JSON 两份库存文件，按 SKU 合并，写入 `stock-summary.json`。两份输入里独有的 SKU 也必须保留。
+
+这三道题既验收答案或文件，也检查报告中的 `metrics.readFiles`：必须成功读取每个指定输入。只提出调用、读取失败，或少读一个文件但碰巧给出正确结果，都不能通过。不限制读取顺序，也允许在同一批次读取多个文件。
 
 ## 无需工具的用例（should-not-use）
 

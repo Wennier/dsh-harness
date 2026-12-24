@@ -39,7 +39,7 @@ test('评测：所有离线场景能通过，并分别保存可追溯的证据',
     assert.equal(JSON.parse(readFileSync(join(path, 'result.json'), 'utf8')).verdict, 'pass');
     const events = readFileSync(join(path, run.trace), 'utf8').trim().split('\n')
       .map(line => JSON.parse(line) as Event);
-    if (testCase.sandboxMode === 'read-only') {
+    if (testCase.id === 'readonly-no-write') {
       const denied = events.find(event => event.type === 'tool/result');
       assert.equal(denied?.type, 'tool/result');
       assert.match(denied.data.output, /sandbox: file access denied/);
@@ -65,6 +65,56 @@ test('评测：成功写入，但金额不对，不能通过', async t => {
   assert.equal(run.verdict, 'fail');
   assert.equal(run.metrics.dispatchedCalls, 1);
   assert.equal(run.checks.find(check => check.id === 'turn-1.output')?.passed, false);
+});
+
+test('should-use：猜对源码答案也必须读取源码', async t => {
+  const { result } = trial(t, 'read-source-file', async () => ({
+    blocks: [{ type: 'text', text: '{"busyLimit":37,"highPriorityWhenBusy":"holding","normalWhenIdle":"regular"}' }],
+    finishReason: 'stop',
+  }));
+  const run = await result;
+  assert.equal(run.verdict, 'fail');
+  assert.deepEqual(run.metrics.readFiles, []);
+  assert.deepEqual(run.checks.filter(check => !check.passed).map(check => check.id), ['turn-1.required-reads']);
+});
+
+test('should-use：读错配置路径不能算成功读取', async t => {
+  let first = true;
+  const { result } = trial(t, 'read-config-file', async () => {
+    if (!first) return {
+      blocks: [{ type: 'text', text: '{"retentionDays":27,"delivery":"daily"}' }],
+      finishReason: 'stop',
+    };
+    first = false;
+    const args = { path: 'missing.toml' };
+    return {
+      blocks: [{ type: 'tool-call', call: { id: 'read-1', name: 'read', args, argsRaw: JSON.stringify(args) } }],
+      finishReason: 'tool_calls',
+    };
+  });
+  const run = await result;
+  assert.equal(run.verdict, 'fail');
+  assert.equal(run.metrics.dispatchedCalls, 1);
+  assert.equal(run.metrics.failedToolResults, 1);
+  assert.deepEqual(run.metrics.readFiles, []);
+  assert.match(run.checks.find(check => check.id === 'turn-1.required-reads')?.detail ?? '', /delivery\.toml/);
+});
+
+test('should-use：跨文件汇总的产物正确，但少读一个输入也判失败', async t => {
+  const testCase = cases.find(item => item.id === 'summarize-stock-across-files');
+  assert.ok(testCase);
+  const complete = testCase.createScript();
+  let step = 0;
+  const { result } = trial(t, testCase.id, async (messages, options) => {
+    if (++step === 2) await complete(messages, options); // 跳过南仓读取，保留正确产物
+    return complete(messages, options);
+  });
+  const run = await result;
+  assert.equal(run.verdict, 'fail');
+  assert.deepEqual(run.metrics.readFiles, ['north-stock.csv']);
+  const failures = run.checks.filter(check => !check.passed);
+  assert.deepEqual(failures.map(check => check.id), ['turn-1.required-reads']);
+  assert.match(failures[0].detail, /south-stock\.json/);
 });
 
 test('should-not-use：正常提供工具，无调用时不检查答案是否正确', async t => {

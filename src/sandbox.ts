@@ -9,6 +9,35 @@ export type SandboxMode = 'read-only' | 'workspace-write' | 'danger-full-access'
 
 export type CheckResult = { allowed: true } | { allowed: false; reason: string };
 
+/**
+ * 把配置文件、环境变量或 CLI 参数解析成沙箱模式。
+ * 未提供值时使用安全且可工作的默认值；非法值必须显式报错，不能静默降级。
+ */
+export function parseSandboxMode(value: unknown): SandboxMode {
+  if (value === undefined || value === null) {
+    return 'workspace-write';
+  }
+  if (typeof value !== 'string') {
+    throw new Error(`沙箱模式必须是字符串，实际为 ${typeof value}`);
+  }
+
+  const mode = value.trim();
+  if (mode === '') {
+    return 'workspace-write';
+  }
+  if (
+    mode === 'read-only' ||
+    mode === 'workspace-write' ||
+    mode === 'danger-full-access'
+  ) {
+    return mode;
+  }
+
+  throw new Error(
+    `无效的沙箱模式 "${mode}"；可选值：read-only、workspace-write、danger-full-access`,
+  );
+}
+
 export function denyMarker(mode: SandboxMode): string {
   return `[sandbox: file access denied under ${mode} mode]`;
 }

@@ -14,6 +14,7 @@ import { streamChat } from './llm/deepseek.ts';
 import { ToolRegistry } from './tools/registry.ts';
 import { readTool, writeTool, bashTool } from './tools/builtin.ts';
 import { repl } from './ui/repl.ts';
+import { parseSandboxMode } from './sandbox.ts';
 import type { CompleteFn } from './loop/agent.ts';
 
 function usage(): never {
@@ -23,7 +24,8 @@ function usage(): never {
   node src/main.ts list
   node src/main.ts replay <session-id>
   node src/main.ts show   <session-id> [--json]
-  node src/main.ts chat [--resume <session-id>]   # 真的和模型对话（需要 DEEPSEEK_API_KEY）
+  node src/main.ts chat [--resume <session-id>] [--sandbox <mode>]
+    sandbox mode: read-only | workspace-write | danger-full-access
 
 会话目录：${sessionsDir()}`);
   process.exit(1);
@@ -102,6 +104,9 @@ switch (cmd) {
     let cfg;
     try {
       cfg = loadConfig();
+      cfg.sandboxMode = parseSandboxMode(
+        flag(rest, 'sandbox') ?? cfg.sandboxMode,
+      );
     } catch (err) {
       console.error((err as Error).message);
       process.exit(2);
@@ -114,8 +119,8 @@ switch (cmd) {
 
     const tools = new ToolRegistry()
     .register(readTool(process.cwd()))
-    .register(writeTool(process.cwd(), 'workspace-write'))
-    .register(bashTool(process.cwd(), 'workspace-write'));
+    .register(writeTool(process.cwd(), cfg.sandboxMode))
+    .register(bashTool(process.cwd(), cfg.sandboxMode));
 
     const complete: CompleteFn = (messages, opts) =>
       streamChat(cfg, messages, { tools: opts.tools, signal: opts.signal, onDelta: opts.onDelta });
@@ -124,7 +129,7 @@ switch (cmd) {
       { session, complete, tools },
       session,
 
-      `mini-harness · 会话 ${session.id} · ${cfg.model}\n/help 看命令，Ctrl-D 退出`,
+      `mini-harness · 会话 ${session.id} · ${cfg.model} · sandbox=${cfg.sandboxMode}\n/help 看命令，Ctrl-D 退出`,
     );
     break;
   }

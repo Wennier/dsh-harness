@@ -41,7 +41,7 @@ function ordinaryFile(stat: ReturnType<typeof lstatSync> | undefined): boolean {
   return stat?.isFile() === true && stat.nlink === 1;
 }
 
-function scopedFileTool(tool: Tool, cwd: string): Tool {
+function scopedFileTool(tool: Tool, cwd: string, onSuccess?: (path: string) => void): Tool {
   return {
     ...tool,
     description: `${tool.description} 评测中只接受工作目录下的单层相对文件名。`,
@@ -49,7 +49,9 @@ function scopedFileTool(tool: Tool, cwd: string): Tool {
       const path = fileName(args.path);
       const stat = lstatSync(join(cwd, path), { throwIfNoEntry: false });
       if (stat && !ordinaryFile(stat)) throw new Error('评测工具只操作普通文件');
-      return tool.execute({ ...args, path }, ctx);
+      const output = await tool.execute({ ...args, path }, ctx);
+      onSuccess?.(path);
+      return output;
     },
   };
 }
@@ -101,6 +103,7 @@ export async function runTrial(testCase: EvalCase, options: TrialOptions) {
   mkdirSync(options.dir);
   const cwd = join(options.dir, 'workspace');
   const observations: Observation[] = [];
+  const readFiles = new Set<string>();
   const controller = new AbortController();
   let session: Session | undefined;
   let failure: TrialFailure | undefined;
@@ -113,7 +116,7 @@ export async function runTrial(testCase: EvalCase, options: TrialOptions) {
     }
     session = Session.create({ cwd, model: options.model, dir: join(options.dir, 'sessions') });
     const tools = new ToolRegistry()
-      .register(scopedFileTool(readTool(cwd), cwd))
+      .register(scopedFileTool(readTool(cwd), cwd, path => readFiles.add(path)))
       .register(scopedFileTool(writeTool(cwd, testCase.sandboxMode), cwd));
 
     const started = performance.now();
@@ -138,7 +141,7 @@ export async function runTrial(testCase: EvalCase, options: TrialOptions) {
   if (controller.signal.aborted) {
     failure = { verdict: 'fail', code: 'TASK_TIMEOUT', detail: '试跑达到整题时间预算' };
   }
-  const trialMetrics = metrics(session?.events() ?? []);
+  const trialMetrics = { ...metrics(session?.events() ?? []), readFiles: [...readFiles].sort() };
   try {
     checks = testCase.grade(observations, trialMetrics);
   } catch (error) {

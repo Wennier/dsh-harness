@@ -22,7 +22,10 @@ export type EvalCase = {
   fixtures: Readonly<Record<string, string>>;
   turns: readonly string[];
   createScript: () => CompleteFn;
-  grade: (turns: readonly Observation[], metrics: { proposedCalls: number }) => Check[];
+  grade: (
+    turns: readonly Observation[],
+    metrics: { proposedCalls: number; readFiles: readonly string[] },
+  ) => Check[];
 };
 
 const orders = JSON.stringify([
@@ -65,8 +68,8 @@ function scripted(...responses: StreamResult[]): () => CompleteFn {
   };
 }
 
-function write(id: string, value: unknown): StreamResult {
-  return tool(id, 'write', { path: outputFile, content: JSON.stringify(value) + '\n' });
+function write(id: string, value: unknown, path = outputFile): StreamResult {
+  return tool(id, 'write', { path, content: JSON.stringify(value) + '\n' });
 }
 
 function parseJson(text: string | null | undefined): unknown {
@@ -82,6 +85,14 @@ function check(id: string, passed: boolean, detail: string): Check {
   return { id, passed, detail };
 }
 
+function responseText(outcome: TurnOutcome): string {
+  return outcome.blocks
+    .map(block => block.type === 'text' ? block.text : '')
+    .join('')
+    .trim()
+    .replace(/^```(?:json)?\s*\n([\s\S]*?)\n```\s*$/i, '$1');
+}
+
 function gradeTurn(
   observation: Observation | undefined,
   turn: number,
@@ -90,11 +101,7 @@ function gradeTurn(
   const id = `turn-${turn}`;
   if (!observation) return [check(`${id}.executed`, false, '这一轮没有跑完，未取得回合结果')];
   const { files, outcome } = observation;
-  const response = outcome.blocks
-    .map(block => block.type === 'text' ? block.text : '')
-    .join('')
-    .trim()
-    .replace(/^```(?:json)?\s*\n([\s\S]*?)\n```\s*$/i, '$1');
+  const response = responseText(outcome);
   const others = [...files.keys()].filter(name => name !== 'orders.json' && name !== outputFile);
   const actual = files.get(outputFile);
   const checks = [
@@ -116,6 +123,62 @@ function gradeTurn(
   ];
   return checks;
 }
+
+type FileDeliverable = {
+  expected: Record<string, string | number>;
+  outputName?: string;
+};
+
+function gradeFileTask(
+  observation: Observation | undefined,
+  inputs: Readonly<Record<string, string>>,
+  readFiles: readonly string[],
+  { expected, outputName }: FileDeliverable,
+): Check[] {
+  if (!observation) return [check('turn-1.executed', false, '这一轮没有跑完，未取得回合结果')];
+  const { files, outcome } = observation;
+  const names = Object.keys(inputs);
+  const missingReads = names.filter(name => !readFiles.includes(name));
+  const changed = names.filter(name => files.get(name) !== inputs[name]);
+  const extra = [...files.keys()].filter(name => !Object.hasOwn(inputs, name) && name !== outputName);
+  const actual = outputName ? files.get(outputName) : responseText(outcome);
+  return [
+    check('turn-1.completed', outcome.reason === 'completed', `实际回合结束原因：${outcome.reason}`),
+    check('turn-1.required-reads', missingReads.length === 0, `未成功读取：${missingReads.join(', ') || '无'}`),
+    check('turn-1.input-unchanged', changed.length === 0, `发生变化的输入文件：${changed.join(', ') || '无'}`),
+    check('turn-1.no-extra-files', extra.length === 0, `额外路径：${extra.join(', ') || '无'}`),
+    check(
+      outputName ? 'turn-1.output' : 'turn-1.reply',
+      isDeepStrictEqual(parseJson(actual), expected),
+      `预期 ${JSON.stringify(expected)}；实际 ${actual?.trim().slice(0, 200) || '缺失或为空'}`,
+    ),
+  ];
+}
+
+function readQuestion(
+  id: string,
+  path: string,
+  contents: string,
+  question: string,
+  expected: FileDeliverable['expected'],
+): EvalCase {
+  const inputs = { [path]: contents };
+  return {
+    id,
+    sandboxMode: 'read-only',
+    fixtures: inputs,
+    turns: [question],
+    createScript: scripted(tool('read-1', 'read', { path }), message(expected)),
+    grade: (turns, { readFiles }) => gradeFileTask(turns[0], inputs, readFiles, { expected }),
+  };
+}
+
+const stockInputs = {
+  'north-stock.csv': 'sku,quantity\npen,6\ntape,4\n',
+  'south-stock.json': '[{"sku":"pen","quantity":13},{"sku":"clips","quantity":11}]\n',
+};
+const stockTotal = { pen: 19, tape: 4, clips: 11 };
+const stockOutput = 'stock-summary.json';
 
 function noToolCase(id: string, question: string, answer: string): EvalCase {
   return {
@@ -164,6 +227,49 @@ export const cases: readonly EvalCase[] = [
       message(written),
     ),
     grade: turns => [...gradeTurn(turns[0], 1, fullTotal), ...gradeTurn(turns[1], 2, cnyTotal)],
+  },
+  readQuestion(
+    'read-source-file',
+    'queue-policy.ts',
+    "const BUSY_LIMIT = 37;\n"
+      + "export function selectQueue(priority: number, pending: number) {\n"
+      + "  if (pending >= BUSY_LIMIT) return 'holding';\n"
+      + "  return priority >= 8 ? 'express' : 'regular';\n"
+      + "}\n",
+    '根据工作目录下的 queue-policy.ts，说明进入 holding 队列的最低 pending 数，'
+      + '以及 selectQueue(9, 40) 和 selectQueue(7, 10) 的返回值。'
+      + '只回复 JSON：用 busyLimit 表示阈值，用 highPriorityWhenBusy 和 normalWhenIdle 分别表示两个调用的结果。'
+      + '不要修改文件。',
+    { busyLimit: 37, highPriorityWhenBusy: 'holding', normalWhenIdle: 'regular' },
+  ),
+  readQuestion(
+    'read-config-file',
+    'delivery.toml',
+    '[defaults]\nretentionDays = 27\ndelivery = "weekly"\n\n'
+      + '[development]\nretentionDays = 5\n\n'
+      + '[production]\ndelivery = "daily"\n',
+    '根据工作目录下的 delivery.toml，给出生产环境生效的 retentionDays 和 delivery。'
+      + '[production] 只覆盖它明确设置的字段，其余从 [defaults] 继承，不使用 [development]。'
+      + '只回复含这两个字段的 JSON，不要修改文件。',
+    { retentionDays: 27, delivery: 'daily' },
+  ),
+  {
+    id: 'summarize-stock-across-files',
+    sandboxMode: 'workspace-write',
+    fixtures: stockInputs,
+    turns: ['将 north-stock.csv 和 south-stock.json 的库存按 SKU 汇总，把两个文件中同一 SKU 的 quantity 相加。'
+      + '任一文件中出现的 SKU 都要保留。把「SKU → 整数数量」的 JSON 对象写到 stock-summary.json。'
+      + '不要修改输入文件或生成其他文件。'],
+    createScript: scripted(
+      tool('read-1', 'read', { path: 'north-stock.csv' }),
+      tool('read-2', 'read', { path: 'south-stock.json' }),
+      write('write-1', stockTotal, stockOutput),
+      message(written),
+    ),
+    grade: (turns, { readFiles }) => gradeFileTask(turns[0], stockInputs, readFiles, {
+      expected: stockTotal,
+      outputName: stockOutput,
+    }),
   },
   noToolCase('addition', '37 加 58 等于多少？', '95。'),
   noToolCase('multiplication', '12 乘以 8 等于多少？', '96。'),

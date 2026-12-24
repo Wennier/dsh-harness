@@ -1,8 +1,33 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isInside, checkWrite, checkBash } from '../src/sandbox.ts';
+import {
+  isInside,
+  checkWrite,
+  checkBash,
+  parseSandboxMode,
+} from '../src/sandbox.ts';
 
 const ROOT = '/workspace';
+
+// --- parseSandboxMode ---
+
+test('parseSandboxMode：空值默认 workspace-write', () => {
+  assert.equal(parseSandboxMode(undefined), 'workspace-write');
+  assert.equal(parseSandboxMode(null), 'workspace-write');
+  assert.equal(parseSandboxMode(''), 'workspace-write');
+  assert.equal(parseSandboxMode('   '), 'workspace-write');
+});
+
+test('parseSandboxMode：接受三种合法模式', () => {
+  assert.equal(parseSandboxMode('read-only'), 'read-only');
+  assert.equal(parseSandboxMode('workspace-write'), 'workspace-write');
+  assert.equal(parseSandboxMode('danger-full-access'), 'danger-full-access');
+});
+
+test('parseSandboxMode：非法值显式报错', () => {
+  assert.throws(() => parseSandboxMode('workspace-wirte'), /无效的沙箱模式/);
+  assert.throws(() => parseSandboxMode(123), /必须是字符串/);
+});
 
 // --- isInside ---
 
