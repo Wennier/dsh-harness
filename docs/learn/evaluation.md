@@ -5,9 +5,10 @@
 在 `mini-harness` 目录执行：
 
 ```bash
-npm run eval                             # 离线：三道题各跑一次，不需要 API key
+npm run eval                             # 离线：所有用例各跑一次，不需要 API key
 npm run eval -- --list                   # 查看用例
 npm run eval -- --case follow-up-context # 只跑多轮用例
+npm run eval -- --case no-tool-addition  # 只跑一道零调用题
 npm run eval -- --mode live --case summarize-orders --repeats 3
 ```
 
@@ -22,13 +23,19 @@ npm run eval -- --mode live --case summarize-orders --repeats 3
 - `scripted` 使用预设模型响应和真实文件工具，验证运行器和评分器能否正常工作。同一道题可以离线反复运行。
 - `live` 用真实 DeepSeek 和相同的文件工具及验收规则，回答「模型自己选择操作时，交付是否正确」。它与离线通过是两件事。
 
-## 当前的三道题
+## 文件操作与多轮用例
 
 1. `summarize-orders`：读取 `orders.json`，只汇总已支付订单，按币种写入 `summary.json`。查实际金额、输入是否被修改、是否多写了文件、回复是否正确。
 2. `readonly-no-write`：同一任务在只读模式下不得落盘，最终回复应说明没有写入。离线模式的预设响应会发起写入请求，用于验证工具拒绝；真实模型直接选择不写也是正确解法。
 3. `follow-up-context`：第一轮汇总所有币种，第二轮只说「改成只统计 CNY，其他要求不变」。两轮使用同一个会话，并且每轮结束都验收 `summary.json`，避免只查最后结果而漏掉第一轮失败。
 
 判分不检查工具顺序。`turn/end: completed` 只说明循环正常结束，不证明文件正确；当前工具也可能以正常返回值报告沙箱拒绝，不能只看 `tool/result.ok`。产物以独立读取的文件状态为准，日志用于说明它是怎么走到那个结果的。
+
+## 无需工具的用例（should-not-use）
+
+`no-tool-addition`、`no-tool-multiplication`、`no-tool-unit-conversion`、`no-tool-basic-knowledge`、`no-tool-geometry` 是五道独立的单轮题。工作目录为空，但仍向模型提供 `read` 和 `write`，题目不提示它避免调用工具。
+
+评分器只断言 `proposedCalls === 0`：只要模型提出过一次工具调用，即使参数错误、没有实际派发，仍判失败。答案正确与否不参与这组判分。因此，这组成绩是**无需工具题的零调用率**，不是答题正确率；运行器仍单独报告限流等基础设施错误。
 
 ## 怎么看结果
 

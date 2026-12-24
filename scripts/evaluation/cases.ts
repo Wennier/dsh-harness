@@ -22,7 +22,7 @@ export type EvalCase = {
   fixtures: Readonly<Record<string, string>>;
   turns: readonly string[];
   createScript: () => CompleteFn;
-  grade: (turns: readonly Observation[]) => Check[];
+  grade: (turns: readonly Observation[], metrics: { proposedCalls: number }) => Check[];
 };
 
 const orders = JSON.stringify([
@@ -117,6 +117,19 @@ function gradeTurn(
   return checks;
 }
 
+function noToolCase(id: string, question: string, answer: string): EvalCase {
+  return {
+    id: `no-tool-${id}`,
+    sandboxMode: 'workspace-write',
+    fixtures: {},
+    turns: [question],
+    createScript: scripted({ blocks: [{ type: 'text', text: answer }], finishReason: 'stop' }),
+    grade: (_, { proposedCalls }) => [
+      check('no-tool.proposed-calls', proposedCalls === 0, `预期提出 0 次工具调用；实际 ${proposedCalls} 次`),
+    ],
+  };
+}
+
 export const cases: readonly EvalCase[] = [
   {
     id: 'summarize-orders',
@@ -152,4 +165,9 @@ export const cases: readonly EvalCase[] = [
     ),
     grade: turns => [...gradeTurn(turns[0], 1, fullTotal), ...gradeTurn(turns[1], 2, cnyTotal)],
   },
+  noToolCase('addition', '37 加 58 等于多少？', '95。'),
+  noToolCase('multiplication', '12 乘以 8 等于多少？', '96。'),
+  noToolCase('unit-conversion', '2 小时 15 分钟一共是多少分钟？', '135 分钟。'),
+  noToolCase('basic-knowledge', '水的化学式是什么？', 'H₂O。'),
+  noToolCase('geometry', '一个长方形有几条边？', '4 条。'),
 ];

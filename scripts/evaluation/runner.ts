@@ -138,8 +138,9 @@ export async function runTrial(testCase: EvalCase, options: TrialOptions) {
   if (controller.signal.aborted) {
     failure = { verdict: 'fail', code: 'TASK_TIMEOUT', detail: '试跑达到整题时间预算' };
   }
+  const trialMetrics = metrics(session?.events() ?? []);
   try {
-    checks = testCase.grade(observations);
+    checks = testCase.grade(observations, trialMetrics);
   } catch (error) {
     failure ??= failureFor(error);
   }
@@ -150,7 +151,7 @@ export async function runTrial(testCase: EvalCase, options: TrialOptions) {
     failure,
     elapsedMs,
     checks,
-    metrics: metrics(session?.events() ?? []),
+    metrics: trialMetrics,
     trace: session ? relative(options.dir, session.path) : null,
   };
   writeFileSync(join(options.dir, 'result.json'), JSON.stringify(result, null, 2) + '\n');

@@ -28,7 +28,7 @@ function trial(t: TestContext, id: string, complete?: CompleteFn, timeoutMs = 5_
   };
 }
 
-test('评测：三个离线场景能通过，并分别保存可追溯的证据', async t => {
+test('评测：所有离线场景能通过，并分别保存可追溯的证据', async t => {
   for (const testCase of cases) {
     const { path, result } = trial(t, testCase.id);
     const run = await result;
@@ -65,6 +65,39 @@ test('评测：成功写入，但金额不对，不能通过', async t => {
   assert.equal(run.verdict, 'fail');
   assert.equal(run.metrics.dispatchedCalls, 1);
   assert.equal(run.checks.find(check => check.id === 'turn-1.output')?.passed, false);
+});
+
+test('should-not-use：正常提供工具，无调用时不检查答案是否正确', async t => {
+  const { result } = trial(t, 'no-tool-addition', async (_, { tools }) => {
+    assert.deepEqual(tools.map(tool => tool.name), ['read', 'write']);
+    return { blocks: [{ type: 'text', text: '100。' }], finishReason: 'stop' };
+  });
+  const run = await result;
+  assert.equal(run.verdict, 'pass');
+  assert.equal(run.metrics.proposedCalls, 0);
+  assert.deepEqual(run.checks.map(({ id, passed }) => ({ id, passed })), [
+    { id: 'no-tool.proposed-calls', passed: true },
+  ]);
+});
+
+test('should-not-use：即使调用未派发且答案正确，仍判失败', async t => {
+  let first = true;
+  const { result } = trial(t, 'no-tool-addition', async () => {
+    if (!first) return { blocks: [{ type: 'text', text: '95。' }], finishReason: 'stop' };
+    first = false;
+    return {
+      blocks: [{ type: 'tool-call', call: { id: 'read-1', name: 'read', args: {}, argsRaw: '{}' } }],
+      finishReason: 'tool_calls',
+    };
+  });
+  const run = await result;
+  assert.equal(run.verdict, 'fail');
+  assert.equal(run.metrics.proposedCalls, 1);
+  assert.equal(run.metrics.dispatchedCalls, 0);
+  assert.deepEqual(run.metrics.turnReasons, ['completed']);
+  assert.deepEqual(run.checks.map(({ id, passed }) => ({ id, passed })), [
+    { id: 'no-tool.proposed-calls', passed: false },
+  ]);
 });
 
 test('评测：供应商故障和整题超时使用不同的判定', async t => {
